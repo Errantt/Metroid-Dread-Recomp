@@ -3461,7 +3461,7 @@ retry:
        0x4C5 function) and the point sprite's T flip for the fragment stage. PointCoord's T is 0 at row 0, which is a
        lower-left window's bottom (0x4EB bit 0): it flips when the sprite's origin (0x581 bit 2, 1 the top) is the
        other side. Then the fragment stage's scaled textures (stage_set) */
-    float pc[12] = {0, (r[0x35F] & 1) ? 0.0f : 1.0f, 0, 0};
+    float pc[17] = {0, (r[0x35F] & 1) ? 0.0f : 1.0f, 0, 0};
     memcpy(&pc[0], &r[0x50E], sizeof(u32));
     {
         u32 fn = r[0x4C5];
@@ -3473,7 +3473,7 @@ retry:
     }
     u32 scaled_words[2] = {(u32)scaled, (u32)(scaled >> 32)};
     memcpy(&pc[8], scaled_words, sizeof scaled_words);
-    { void vk_tm_push(float pc2[2]); vk_tm_push(&pc[10]); } /* SwitchRecomp: HDR tone map settings, words 10-11 (tonemap.c) */
+    { void vk_tm_push(float pc2[7]); vk_tm_push(&pc[10]); } /* SwitchRecomp: HDR tone map settings, words 10-16 (tonemap.c) */
     rec_CmdPushConstants(cb, g_vk_playout, VK_PUSH_STAGES, 0, sizeof pc, pc);
 
     vk_query_draw(cb, ch->id, r[0x574]); /* counted by the channel's samples-passed counter when it runs */

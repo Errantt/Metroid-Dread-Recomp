@@ -1091,6 +1091,11 @@ static std::vector<Opt> build_options() {
       "How bright the brightest lights get. Lower it if highlights look clipped or harsh.");
     C("hdr_ui_brightness", "Graphics", "Graphics", "HDR UI brightness (nits)", LIVE_YES, "0", {{"0", "Same as paper white"}, {"100", "100"}, {"150", "150"}, {"200", "200"}, {"250", "250"}, {"300", "300"}, {"400", "400"}, {"500", "500"}, {"600", "600"}, {"800", "800"}, {"1000", "1000"}},
       "Native Vulkan: how bright white HUD and menus are, apart from the game world and videos (paper white).");
+    F("hdr_exposure", "Graphics", "Graphics", "HDR exposure", LIVE_YES, "1", 0.0f, 2.0f, 0.05f, "Native Vulkan: how bright the game world is. 1 = no change.");
+    I("hdr_highlights", "Graphics", "Graphics", "HDR highlights", LIVE_YES, "50", 0, 100, 1, "Native Vulkan: bright surfaces and lights. 50 = no change; lower tames them, higher makes them brighter.");
+    I("hdr_shadows", "Graphics", "Graphics", "HDR shadows", LIVE_YES, "50", 0, 100, 1, "Native Vulkan: dark areas. 50 = no change; higher lifts them, lower deepens them.");
+    I("hdr_contrast", "Graphics", "Graphics", "HDR contrast", LIVE_YES, "50", 0, 100, 1, "Native Vulkan: contrast of the game world (Contrast under Accessibility changes the whole picture). 50 = no change.");
+    I("hdr_saturation", "Graphics", "Graphics", "HDR saturation", LIVE_YES, "50", 0, 100, 1, "Native Vulkan: how colourful the game world is. 50 = no change.");
     B("dlss", "Graphics", "Graphics", "NVIDIA DLAA", LIVE_RESTART, "0", "OpenGL or Native Vulkan, RTX cards. The Play screen's Graphics page downloads NVIDIA's DLSS.", false);
     // Gameplay
     C("fps_limit", "Performance", "Gameplay", "Frame rate", LIVE_YES, "1", {{"30", "30 FPS (saves battery)"}, {"40", "40 FPS (saves battery)"}, {"1", "60 FPS (console)"}, {"90", "90 FPS"}, {"120", "120 FPS"}, {"144", "144 FPS"}, {"165", "165 FPS"}, {"240", "240 FPS"}, {"0", "Unlimited"}},

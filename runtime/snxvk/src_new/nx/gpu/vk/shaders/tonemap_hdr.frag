@@ -23,7 +23,7 @@
 // The bindings are the translation's (tonemap.c checks them before swapping): set 1, 1 = c1, 3 = c3, 34-36 (34-37 for
 // the camera-effects pass) the textures.
 // Ported from RenoDX (github.com/clshortfuse/renodx, MIT, Copyright (c) 2025 Carlos Lopez Jr.; the licence is
-// runtime/renodx/LICENSE.txt): the Neutwo roll-off, ICtCp and HueICtCp, and the cone matrices
+// runtime/renodx/LICENSE.txt): its user colour grading, the Neutwo roll-off, ICtCp and HueICtCp, and the cone matrices
 // of its PsychoV tone mapper. HLSL mul(M, v) is v * M here.
 layout(location = 0) in vec4 v0;
 layout(set = 1, binding = 1, std140) uniform C1 { uvec4 d[4096]; } c1;
@@ -43,6 +43,8 @@ layout(set = 1, binding = 36) uniform sampler2D scene;
 layout(push_constant) uniform PC {
     layout(offset = 16) vec4 alpha; // the alpha test as every translated fragment shader reads it: on, function, reference
     layout(offset = 40) vec2 hdr;   // render.c pc[10..11] (tonemap.c vk_tm_push)
+    layout(offset = 48) vec4 grade; // pc[12..15]: exposure, highlights, shadows, contrast (1 = no change)
+    layout(offset = 64) float sat;  // pc[16]: saturation (1 = no change)
 } pc;
 layout(location = 0) out vec4 o;
 
@@ -60,11 +62,53 @@ float curve1_slope(float x) {
 float max3(vec3 v) { return max(v.x, max(v.y, v.z)); }
 float luminance(vec3 c) { return dot(c, vec3(0.2126390059, 0.7151686788, 0.0721923154)); }
 
-// AP1 (ACES), the gamut HueICtCp's result is clamped to
+// BT.709 to and from AP1 (HueICtCp's clamp)
 const mat3 BT709_AP1 = mat3(0.6130974024, 0.3395231462, 0.0473794514, 0.0701937225, 0.9163538791, 0.0134523985,
                             0.0206155929, 0.1095697729, 0.8698146342);
 const mat3 AP1_BT709 = mat3(1.7050509927, -0.6217921207, -0.0832588720, -0.1302564175, 1.1408047366, -0.0105483191,
                             -0.0240033568, -0.1289689761, 1.1529723329);
+
+// the player's grading on the scene light, before the tone map: RenoDX's user colour grading (exposure; contrast,
+// highlights and shadows on luminance about mid-grey 0.18, version 4) and, for saturation, the purity of RenoDX's
+// Death Stranding 2 mod (ApplyAdaptiveMBPurity, its neutral the LMS of BT.709 grey 0.18): the MacLeod-Boynton
+// chromaticity mixed toward the neutral's, the cone luminance (Yf: RenoDX's CIE 170-2 weights of L and M, each cone
+// relative to the neutral's) held. With a grey neutral that is exactly the colour mixed toward the grey of the same
+// Yf, done here in BT.709. All 1 = no change: then it is not run at all. Unlike RenoDX, raised saturation stops at the
+// edge of BT.709 (where a channel reaches 0), as the scene buffer holds it and the game's curve turns positive again
+// for negative light
+// that Yf of BT.709 (white = 1): Stockman-Sharpe LMS, weights 0.68990272 L and 0.34832189 M over the neutral's
+const vec3 YF_709 = vec3(0.2142587053, 0.6966312202, 0.0891100745);
+float smoother(float t) { return t * t * t * (t * (t * 6.0 - 15.0) + 10.0); }
+float grade_highlights(float x, float h) {
+    if (h == 1.0) return x;
+    float t = x > 0.18 ? smoother(clamp(log2(x / 0.18) / log2(1.0 / 0.18), 0.0, 1.0)) : 0.0;
+    if (h > 1.0) return mix(x, 0.18 * pow(x / 0.18, h), t);
+    float d = mix(x, 0.18 * pow(x / 0.18, 2.0 - h), t);
+    return d != 0.0 ? x * x / d : x;
+}
+float grade_shadows(float x, float sd) {
+    if (sd == 1.0) return x;
+    float ratio = max(x / 0.18, 0.0), base = x * 0.18, bs = ratio != 0.0 ? base / ratio : 0.0;
+    float t = x > 0.18 / 16.0 ? smoother(clamp(log2(x / 0.18) / log2(1.0 / 16.0), 0.0, 1.0)) : 1.0;
+    float pr = pow(ratio, sd > 1.0 ? sd : 2.0 - sd), v = pr != 0.0 ? base / pr : 0.0;
+    return sd > 1.0 ? x + (x * (1.0 + v) - x * (1.0 + bs)) * t : x + (x * (1.0 - v) - x * (1.0 - bs)) * t;
+}
+vec3 user_grade(vec3 c, float exposure, float highlights, float shadows, float contrast, float saturation) {
+    c *= exposure;
+    float y = luminance(c);
+    float yf = grade_shadows(grade_highlights(pow(max(y, 0.0) / 0.18, contrast) * 0.18, highlights), shadows);
+    c = y > 0.0 ? c * (yf / y) : c;
+    if (saturation != 1.0) {
+        float g = dot(c, YF_709); // the grey of the same Yf (the neutral at k = 0)
+        float k = saturation;
+        int edge = -1; // the channel that reaches 0 first, if raised saturation reaches the edge
+        for (int i = 0; i < 3; i++) if (saturation > 1.0 && c[i] < g && g / (g - c[i]) < k) { k = g / (g - c[i]); edge = i; }
+        c = c * k + g * (1.0 - k); // an exact 1 gives the colour back exactly, and a channel at 0 stays 0
+        if (edge >= 0) c[edge] = 0.0; // exactly, not a rounding error: the game's curve shows any light at all in a channel
+        c = max(c, vec3(0.0));
+    }
+    return c;
+}
 
 // the cones the per-cone picture works in: Stockman-Sharpe LMS (as RenoDX's PsychoV), each normalised by BT.709
 // white's (D65), so a grey is equal in all three and the peak is the same number in each
@@ -195,6 +239,12 @@ void main() {
     bloom += bloom * texture(bloom_mask, uv).rgb * f3(3, 1);
 #endif
     vec3 light = exp2(f3(0, 0)) * (bloom + texture(scene, uv).rgb); // the scene light, exposed
+    // the player's grading, on the scene light before anything uses it: HDR only, and not run at its defaults. Then
+    // inside BT.709 at the same luminance, as the scene buffer holds it (into_709). Not only rounding: shadows below 50
+    // take the darkest light below 0 luminance (RenoDX's formula), which into_709 makes black. The game's curve turns
+    // positive again for negative light (curve(-0.3) = 1.19, clipped to 1), so a negative channel would show at full
+    if (pc.hdr.x > 0.0 && (pc.grade != vec4(1.0) || pc.sat != 1.0))
+        light = into_709(user_grade(max(light, vec3(0.0)), pc.grade.x, pc.grade.y, pc.grade.z, pc.grade.w, pc.sat));
     vec3 w = vec3(0.299, f1(0, 3), f1(1, 0)); // the game's luma weights (it applies them to its curve's output)
     vec3 t = vec3(f3(2, 0), f3(2, 1), f3(2, 2));
     float sh = f3(2, 3);

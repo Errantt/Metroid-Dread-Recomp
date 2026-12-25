@@ -136,7 +136,7 @@ DualShock 4, DualSense and 8BitDo over USB or Bluetooth. Keyboard: arrows = D-pa
 Made by yozander2009-stack (project lead) with Claude by Anthropic (AI pair programmer).
 Credits: SwitchRecomp by MZ Labs (recompiler and runtime); ScarletNX (native Vulkan renderer); Open Dread Rando
 (Randovania seed support: its 2.1.0 executable patch definitions, GPL-3.0); theboy181 (60 FPS cutscenes,
-21:9); Krydar, Nova77, xSeRosiSx (button-icon mods, downloaded on request; art: Xelu's FREE Controller Prompts); program icon: Metroid icon created by Smashicons - Flaticon (https://www.flaticon.com/free-icons/metroid); Intel XeGTAO (ambient occlusion); AMD FidelityFX Super Resolution (FSR 1 and the FSR 3 upscaler); RenoDX (HDR roll-off and hue correction); Dear ImGui; SDL3; libusb; zlib; libvpx; GCC / MinGW-w64; Python. Licences are in the licenses folder; the EXE is
+21:9); Krydar, Nova77, xSeRosiSx (button-icon mods, downloaded on request; art: Xelu's FREE Controller Prompts); program icon: Metroid icon created by Smashicons - Flaticon (https://www.flaticon.com/free-icons/metroid); Intel XeGTAO (ambient occlusion); AMD FidelityFX Super Resolution (FSR 1 and the FSR 3 upscaler); RenoDX (HDR colour grading, roll-off and hue correction); Dear ImGui; SDL3; libusb; zlib; libvpx; GCC / MinGW-w64; Python. Licences are in the licenses folder; the EXE is
 GPL-3.0 (it contains the ScarletNX renderer) and its source is published with this release.
 Metroid Dread is (c) Nintendo. This project is not affiliated with or endorsed by Nintendo.
 """

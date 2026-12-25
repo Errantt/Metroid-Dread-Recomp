@@ -566,8 +566,8 @@ VkPipelineLayout vk_playout(u32 arrays) {
         VkDescriptorSetLayout sets[5];
         for (u32 s = 0; s < g_vk_stage_sets; s++) sets[s] = g_vk_dslayout[(arrays >> s) & 1][s];
         /* push constants: viewport/depth pc[0..3], fragment alpha test pc[4..6], sprite T flip pc[7], scaled textures
-           pc[8..9] */
-        VkPushConstantRange pc = {VK_PUSH_STAGES, 0, 48};
+           pc[8..9], the HDR tone map's settings pc[10..16] (SwitchRecomp: tonemap.c) */
+        VkPushConstantRange pc = {VK_PUSH_STAGES, 0, 68};
         VkPipelineLayoutCreateInfo pl = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
                                          .setLayoutCount = g_vk_stage_sets,
                                          .pSetLayouts = sets,

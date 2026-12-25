@@ -26,6 +26,8 @@
 #include "nx/runtime/platform/log.h"
 
 extern int g_opt_hdr; /* the runtime's .ini (main.c): HDR on */
+extern float g_opt_hdr_exposure;      /* the player's grading (main.c), RenoDX's sliders: exposure 0-2, 1 = none */
+extern int g_opt_hdr_highlights, g_opt_hdr_shadows, g_opt_hdr_contrast, g_opt_hdr_saturation; /* 0-100, 50 = none */
 extern int g_vk_sc_hdr;   /* hdr.c: the swapchain, 0 SDR */
 #ifdef _WIN32
 extern int g_vk_hdr_ext;  /* hdr.c: the session started with hdr=1 and the colour space extension is on */
@@ -212,9 +214,15 @@ void vk_tm_draw(VkShaderModule fm, const Surf* rt0) {
         }
 }
 
-/* push constant words 10-11: peak / paper white (the game's white; 0 = the game's own SDR result), paper white / UI
-   brightness (the frame's 1.0 is UI white: the present pass puts it at the UI brightness) */
-void vk_tm_push(float pc2[2]) {
+/* push constant words 10-16: peak / paper white (the game's white; 0 = the game's own SDR result), paper white / UI
+   brightness (the frame's 1.0 is UI white: the present pass puts it at the UI brightness); the grading as RenoDX's sliders parse them
+   (exposure 0-2; the others 0-100, 50 = 1 = no change): exposure, highlights, shadows, contrast, saturation */
+void vk_tm_push(float pc2[7]) {
+    pc2[2] = g_opt_hdr_exposure;
+    pc2[3] = (float)g_opt_hdr_highlights * 0.02f;
+    pc2[4] = (float)g_opt_hdr_shadows * 0.02f;
+    pc2[5] = (float)g_opt_hdr_contrast * 0.02f;
+    pc2[6] = (float)g_opt_hdr_saturation * 0.02f;
     pc2[0] = pc2[1] = 0.0f;
     if (!vk_tm_hdr_active()) return;
     int paper, peak;

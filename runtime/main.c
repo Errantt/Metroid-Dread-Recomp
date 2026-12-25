@@ -231,6 +231,8 @@ int g_opt_sleep_waits=1;   /* sleep_waits, read by glq.c */
 static int aspect_given;   /* ini aspect= seen: ultrawide= no longer applies */
 int g_opt_hdr_ui=0;   /* HDR from the game's tone map (snxvk tonemap.c): HUD and menus in nits (0 = paper white) */
 int g_opt_hdr=0, g_opt_hdr_paper=0, g_opt_hdr_peak=0;   /* HDR output (native Vulkan): on, paper white (UI white) in nits (0 = Windows' SDR content brightness), peak (0 = the display's) */
+/* its grading, RenoDX's sliders: exposure 0-2 (1 = none); highlights, shadows, contrast, saturation 0-100 (50 = none) */
+float g_opt_hdr_exposure=1.0f; int g_opt_hdr_highlights=50, g_opt_hdr_shadows=50, g_opt_hdr_contrast=50, g_opt_hdr_saturation=50;
 int g_opt_aniso=0;         /* anisotropy: 0 = the game's, else at least that much (gpu_gl.c samplers, native Vulkan) */
 int g_opt_tex_threads=0;   /* texture_threads, read by gpu_gl.c pf_run: 0 auto, 1 off */
 int g_opt_ff=0, g_opt_ff_speed=3;   /* fast_forward (Tab / L3+R3 toggles a faster game clock), fast_forward_speed */
@@ -673,6 +675,11 @@ static void ini_apply(const char* k, const char* v){
     else if(!strcmp(k,"hdr_paper_white")){ g_opt_hdr_paper=atoi(v); if(g_opt_hdr_paper<=0) g_opt_hdr_paper=0; else if(g_opt_hdr_paper<80) g_opt_hdr_paper=80; if(g_opt_hdr_paper>1000) g_opt_hdr_paper=1000; }
     else if(!strcmp(k,"hdr_peak")){ g_opt_hdr_peak=atoi(v); if(g_opt_hdr_peak<0) g_opt_hdr_peak=0; if(g_opt_hdr_peak>10000) g_opt_hdr_peak=10000; }
     else if(!strcmp(k,"hdr_ui_brightness")){ g_opt_hdr_ui=atoi(v); if(g_opt_hdr_ui<=0) g_opt_hdr_ui=0; else if(g_opt_hdr_ui<80) g_opt_hdr_ui=80; if(g_opt_hdr_ui>1000) g_opt_hdr_ui=1000; }
+    else if(!strcmp(k,"hdr_exposure")){ g_opt_hdr_exposure=(float)atof(v); if(!(g_opt_hdr_exposure>=0.0f)) g_opt_hdr_exposure=0.0f; if(g_opt_hdr_exposure>2.0f) g_opt_hdr_exposure=2.0f; }
+    else if(!strcmp(k,"hdr_highlights")){ int n=atoi(v); g_opt_hdr_highlights=n<0?0:n>100?100:n; }
+    else if(!strcmp(k,"hdr_shadows")){ int n=atoi(v); g_opt_hdr_shadows=n<0?0:n>100?100:n; }
+    else if(!strcmp(k,"hdr_contrast")){ int n=atoi(v); g_opt_hdr_contrast=n<0?0:n>100?100:n; }
+    else if(!strcmp(k,"hdr_saturation")){ int n=atoi(v); g_opt_hdr_saturation=n<0?0:n>100?100:n; }
     else if(!strcmp(k,"prebuild_shaders")){ extern int g_opt_prebuild; g_opt_prebuild=atoi(v); }   /* gpu_gl.c prebuild_shaders */
     else if(!strcmp(k,"taa")) g_opt_taa=atoi(v)!=0;
     else if(!strcmp(k,"upscaler")){ extern int g_opt_upscaler; g_opt_upscaler= !strcmp(v,"fsr1")? 1 : !strcmp(v,"fsr3")? 2 : 0; }   /* gpu_gl.c, snxvk fsr.c */
@@ -821,6 +828,11 @@ static const IniOpt INI_GRAPHICS[]={
   {"hdr_paper_white","0","HDR output: brightness of white HUD, menus, videos and normal scenes, in nits (80-1000; with\n;   native Vulkan the HUD and menus can have their own, hdr_ui_brightness);\n;   0 = Windows' \"SDR content brightness\" for that display, so the game matches the desktop"},
   {"hdr_peak","0","HDR output: brightest highlight in nits (200-10000); 0 = what the display reports"},
   {"hdr_ui_brightness","0","HDR made from the game's tone mapping (native Vulkan only): brightness of white HUD and menus in\n;   nits (80-1000, at most hdr_peak); 0 = hdr_paper_white"},
+  {"hdr_exposure","1","HDR made from the game's tone mapping (native Vulkan only): exposure of the game world before tone\n;   mapping, 0-2, 1 = no change"},
+  {"hdr_highlights","50","HDR made from the game's tone mapping (native Vulkan only): highlights of the game world before tone\n;   mapping, 0-100, 50 = no change"},
+  {"hdr_shadows","50","HDR made from the game's tone mapping (native Vulkan only): shadows of the game world before tone\n;   mapping, 0-100, 50 = no change"},
+  {"hdr_contrast","50","HDR made from the game's tone mapping (native Vulkan only): contrast of the game world before tone\n;   mapping, 0-100, 50 = no change (unlike contrast=, which acts on the final\n;   picture)"},
+  {"hdr_saturation","50","HDR made from the game's tone mapping (native Vulkan only): saturation of the game world before tone\n;   mapping, 0-100, 50 = no change"},
   {"prebuild_shaders","0","1 = before the game draws, build every shader the game ships (romfs/system/shd) into the\n;   shader cache, so they don't compile the first time they're used. The first start takes longer; later starts only\n;   look at changed files. Native Vulkan: the game's shaders are translated in the background at start and the\n;   pipeline recipes (vulkan_native/pipeline_recipes.bin) made from them"},
   {"shadows","1","0 = disable shadow maps (more FPS)"},
   {"shadow_resolution","1","1, 2 or 4: shadow map resolution on top of the resolution scale (sharper shadow edges; restart)"},
