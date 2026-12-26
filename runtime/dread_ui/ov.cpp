@@ -40,7 +40,7 @@ void osk_draw(float W, float H, const std::function<void(ImVec2)>& prompts);
 extern "C" { const char* save_backup_status(const char** last); }   // save_guard.inc
 extern "C" { int cheats_count(void); const char* cheats_name(int); int cheats_is_on(int); int cheats_is_master(int); int cheats_is_builtin(int); int cheats_kind(int); void cheats_set(int, int); }   // runtime cheats.c
 extern "C" { extern volatile int g_freeze_req; void swr_freeze_toggle(const char* by); }   // main.c: freeze game (#129)
-extern "C" { int photo_active(void); int photo_bar(void); const char* photo_flash(void); void photo_toggle(const char* by); int photo_hud_shown(void); float photo_fov(void); int photo_scale(void); extern const char* (*g_ui_tr)(const char*); }   // photo.c
+extern "C" { int photo_active(void); int photo_bar(void); const char* photo_flash(void); void photo_toggle(const char* by); int photo_hud_shown(void); float photo_fov(void); int photo_scale(void); void photo_hold(int on); extern const char* (*g_ui_tr)(const char*); }   // photo.c
 #ifdef _WIN32
 extern "C" int backend_gpu_amd(void);   // backend_win32.c
 extern "C" int g_rt_supported;   // main.c, set by snxvk_glue.c: the Native Vulkan device can ray-trace (ray-traced AO row)
@@ -131,8 +131,9 @@ const char* live_tag(const Opt& o) {
     return nullptr;
 }
 
-void opt_row(const char* key) {
-    const Opt* o = find_option(key); if (!o) return;
+void opt_row(const char* key, const char* label = nullptr) {   // label: shown instead of the option's own (nullptr: its own)
+    const Opt* o0 = find_option(key); if (!o0) return;
+    Opt oc = *o0; if (label) oc.label = label; const Opt* o = &oc;
     std::string cur = val(key), id = std::string("##o_") + key; const char* tag = live_tag(*o);
     auto commit = [&](const std::string& v) { if (is_display_key(key)) change_display(key, v); else change(key, v); };
     switch (o->type) {
@@ -642,7 +643,69 @@ std::string practice_reply(const std::string& s) {
     if (s.size() > 4 && !s.compare(s.size() - 4, 4, " off")) return fmt(T("%s: off"), T(s.substr(0, s.size() - 4).c_str()));
     return s;
 }
+// GRAPHICS > Adjust HDR: a side panel with one group of the HDR settings at a time, over the whole, undimmed game
+// picture, to judge them on the real image. While it shows, the game holds still as in photo mode, with the camera where
+// it is and the HUD on (photo.c photo_hold). L / R (PgUp / PgDn) change the group; B / Esc: back to GRAPHICS, on its row
+static int g_hdr_panel = -1;     // the group shown (0 HDR BRIGHTNESS, 1 GRADING); -1 while closed
+static int g_hdr_last;           // the group it showed last: it opens there again
+static bool g_hdr_focus_next;    // the panel's first row takes the focus when it next draws
+static bool g_hdr_refocus;       // back from it: GRAPHICS' Adjust HDR row takes the focus again (not the tab's first row)
+static const char* const HDR_GROUP[2] = {"HDR BRIGHTNESS", "GRADING"};
+#ifdef _WIN32
+extern "C" { extern int snxv_g_vk_sc_hdr; int backend_gl_hdr(float* paper, float* peak); }   // snxvk hdr.c g_vk_sc_hdr (renamed in the library), vk_present.inc
+// HDR output in effect: hdr=1 and an HDR swapchain (Windows HDR on). Without it the panel's settings change nothing on screen
+static bool hdr_out_on() { return val("hdr") == "1" && (g_snxvk_on ? snxv_g_vk_sc_hdr != 0 : backend_gl_hdr(nullptr, nullptr) != 0); }
+#else
+static bool hdr_out_on() { return false; }
+#endif
+static int hdr_groups() { return val("renderer") == "vulkan_native" ? 2 : 1; }   // grading: HDR from the game's tone map (snxvk tonemap.c)
+static void hdr_panel_open() { g_hdr_panel = std::min(g_hdr_last, hdr_groups() - 1); g_hdr_focus_next = true; logf_(1, "menu: Adjust HDR (%s)\n", HDR_GROUP[g_hdr_panel]); }
+static void hdr_panel_close() { g_hdr_panel = -1; g_hdr_refocus = true; }
+static void hdr_panel_step(int d) { int n = hdr_groups(); g_hdr_panel = (g_hdr_panel + d + n) % n; g_focus_first = true; }
+static void hdr_group_rows(int g) {   // the panel is all HDR: its rows' names without the Play screen's "HDR" in front
+    bool tm = val("renderer") == "vulkan_native";
+    if (g == 0) { opt_row("hdr_paper_white", "Paper white (nits)"); opt_row("hdr_peak", "Peak brightness (nits)"); if (tm) opt_row("hdr_ui_brightness", "UI brightness (nits)"); }
+    else { opt_row("hdr_exposure", "Exposure"); opt_row("hdr_highlights", "Highlights"); opt_row("hdr_shadows", "Shadows");
+           opt_row("hdr_contrast", "Contrast"); opt_row("hdr_saturation", "Saturation");
+           if (row_button("##ovhdrrg", "Reset grading", "RESET"))   // the five back to their defaults (no change); brightness stays
+               for (const char* k : {"hdr_exposure", "hdr_highlights", "hdr_shadows", "hdr_contrast", "hdr_saturation"})
+                   if (const Opt* o = find_option(k)) if (val(k) != o->def) change(k, o->def); }
+}
+static void draw_hdr_panel(float W, float H) {
+    if (g_hdr_focus_next) { g_hdr_focus_next = false; g_focus_first = true; }
+    int ng = hdr_groups(); if (g_hdr_panel >= ng) g_hdr_panel = ng - 1;   // the renderer changed under it
+    g_hdr_last = g_hdr_panel;
+    float pw = std::min(S(680), W * 0.45f), x0 = S(40), y0 = S(100);   // about a third of a 16:9 screen
+    ImGui::SetNextWindowPos({x0 + S(24), y0 + S(22)});
+    ImGui::SetNextWindowSizeConstraints({pw - S(48), 0}, {pw - S(48), H - y0 - S(80)});
+    ImGui::SetNextWindowBgAlpha(0);
+    ImGui::Begin("##ovhdrp", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
+    ImDrawList* dl = ImGui::GetWindowDrawList(); ImVec2 p = ImGui::GetCursorScreenPos();
+    dl->AddText(ImGui::GetFont(), S(24), p, C_TEXT, T("ADJUST HDR"));
+    float tx = p.x;   // the groups, as the menu's tabs
+    for (int g = 0; g < ng; g++) {
+        ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(S(17), FLT_MAX, 0, T(HDR_GROUP[g])); ImVec2 a(tx, p.y + S(40)), b(tx + ts.x + S(24), p.y + S(72));
+        ImGui::SetCursorScreenPos(a); if (ui_button(fmt("##hdrg%d", g).c_str(), {b.x - a.x, b.y - a.y}, ImGuiButtonFlags_None)) { g_hdr_panel = g; g_focus_first = true; }
+        bool sel = g_hdr_panel == g;
+        if (sel) chamfer_rect(dl, a, b, S(6), IM_COL32(226, 30, 44, 200), 0); else if (ImGui::IsItemHovered()) chamfer_rect(dl, a, b, S(6), IM_COL32(64, 214, 255, 30), 0);
+        dl->AddText(ImGui::GetFont(), S(17), {a.x + S(12), a.y + S(6)}, sel ? IM_COL32(255, 255, 255, 255) : C_DIM, T(HDR_GROUP[g]));
+        tx = b.x + S(6);
+    }
+    ImGui::SetCursorScreenPos({p.x, p.y + S(84)});
+    hdr_group_rows(g_hdr_panel);
+    ImGui::Dummy({0, S(6)});
+    if (row_button("##ovhdrpb", "Back to Graphics", "")) hdr_panel_close();   // "": no value shown
+    help_text(g_q.pad_used ? (ng > 1 ? "Left / Right change a setting, L / R the group, B goes back to Graphics." : "Left / Right change a setting, B goes back to Graphics.")
+                           : (ng > 1 ? "Left / Right change a setting, PgUp / PgDn the group, Esc goes back to Graphics." : "Left / Right change a setting, Esc goes back to Graphics."));
+    ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
+    ImGui::End();
+    ImDrawList* bg = ImGui::GetBackgroundDrawList();   // under the rows, sized to them; the rest of the screen is the game
+    ImVec2 a(x0, y0), b(x0 + pw, wp.y + ws.y + S(12));
+    chamfer_rect(bg, a, b, S(18), IM_COL32(5, 10, 19, 225), C_LINE, 1);
+    bg->AddRectFilled(a, {a.x + S(4), b.y - S(18)}, C_RED);
+}
 void tab_content(int t) {
+    if (t != 1) { g_hdr_panel = -1; g_hdr_refocus = false; }
     {   int np = plugin_tab_count();
         if (t >= NBUILTIN && t < NBUILTIN + np) { plugin_tab(t, t - NBUILTIN); return; }
         if (t >= NBUILTIN) t = 99;   // HELP
@@ -659,8 +722,10 @@ void tab_content(int t) {
                     if (now != "vulkan_native") warn_text("AMD graphics card: OpenGL (and Vulkan output) crashes in AMD's driver on many PCs. Native Vulkan is recommended."); } }
 #ifdef _WIN32   // HDR output: Windows only
             opt_row("hdr");
-            if (val("hdr") == "1") { opt_row("hdr_paper_white"); opt_row("hdr_peak");
-                if (val("renderer") == "vulkan_native") opt_row("hdr_ui_brightness"); }   // HDR from the game's tone map (snxvk tonemap.c)
+            if (hdr_out_on()) {   // its settings in the Adjust HDR panel, over the game held still (only with HDR output: on SDR they show nothing)
+                if (row_button("##ovhdr", "Adjust HDR", "OPEN")) hdr_panel_open();
+                if (g_hdr_refocus) { g_hdr_refocus = false; g_focus_first = false; ImGuiWindow* w = ImGui::GetCurrentWindow(); ImGui::FocusWindow(w); ImGui::SetFocusID(ImGui::GetItemID(), w);
+                    ImGui::GetCurrentContext()->NavCursorVisible = g_q.pad_used; ImGui::SetScrollHereY(0.3f); } }
 #endif
             section("ANTI-ALIASING AND SHARPNESS"); opt_row("taa"); opt_row("antialiasing"); opt_row("sharpening");
             section("LIGHTING AND SHADOWS"); opt_row("shadows"); opt_row("shadow_resolution"); opt_row("ambient_occlusion");
@@ -821,6 +886,9 @@ void tab_content(int t) {
 }
 
 void draw_menu(float W, float H, double t) {
+    if (g_hdr_panel >= 0 && !hdr_out_on()) hdr_panel_close();   // HDR turned off, or the display went SDR, under it
+    if (g_hdr_panel >= 0 && g_tab == 1) { draw_hdr_panel(W, H); return; }   // Adjust HDR: its side panel alone
+    g_hdr_panel = -1;
     float k = (float)std::min(1.0, (t - g_t_open) / 0.16);   // open animation
     ImDrawList* bg = ImGui::GetBackgroundDrawList();
     bg->AddRectFilled({0, 0}, {W, H}, IM_COL32(1, 3, 8, (int)(195 * k)));
@@ -1011,6 +1079,9 @@ extern "C" int ov_pad(unsigned long long phys, int lx, int ly) {
     double now = now_s();
     { static bool started; if (!started) { started = true; snapshot_settings(); } }   // the settings this copy started with (g_q.start, #146)
     bool toggle = false;
+    { static int at = -1, until; if (at < 0) { at = 0; const char* e = getenv("SWR_TEST_OV_AT"); if (e && *e) sscanf(e, "%d:%d", &at, &until); }   // tests: the menu
+      if (at > 0 && g_frames >= at) { at = 0; Lock k; if (!g_q.open) g_q.want_toggle = true; }                                                    // opened at that frame,
+      else if (!at && until > 0 && g_frames >= until) { until = 0; Lock k; if (g_q.open) g_q.want_toggle = true; } }                               // closed at the second
     { Lock k; if (g_q.want_toggle) { g_q.want_toggle = false; toggle = true; }
       g_q.ui_lang = settings_get("ui_language", "auto"); g_q.game_lang = settings_get("language", "1"); }
     std::string sc = settings_get("menu_shortcut", "home");
@@ -1128,9 +1199,12 @@ static bool ov_begin(int w, int h, bool vk) {
         was_kb = kb;
     }
     // closed (F1, Home, RETURN TO GAME, photo START): a display change nobody confirmed goes back, as with Esc
+    if (!open) g_hdr_panel = -1;   // the menu closed with Adjust HDR open: it opens on GRAPHICS next time
+    { static bool held; bool want = g_hdr_panel >= 0; if (want != held) { held = want; photo_hold(want); } }   // the game held still under it
     if (!open) { if (was_open) { was_open = false; if (g_rev.active) revert_display(); g_vals.clear(); g_quit_confirm = g_ps_confirm = g_rst_confirm = false; } if (!hud) return false; }
     if (open && !was_open) { was_open = true; g_t_open = ImGui::GetCurrentContext() ? ImGui::GetTime() : 0; g_tab_changed = true; { Lock k; g_vals = g_q.vals; g_start = g_q.start; }
         { static const char* t = getenv("SWR_TEST_OV_TAB"); if (t && *t) g_tab = atoi(t) % ntabs(); }   // test only: open on that tab
+        { static const char* h = getenv("SWR_TEST_OV_HDR"); if (h && *h) { g_tab = 1; g_hdr_last = std::max(0, atoi(h) - 1); hdr_panel_open(); } }   // test only: on Adjust HDR, on that group (1 the first)
         // #78: the key-up of the Esc that closed the menu last time never reached it (closed menus get no keys), so ImGui
         // still held Esc and its key repeat "pressed" it on the first frame: the menu closed again at once
         if (ImGui::GetCurrentContext()) ImGui::GetIO().ClearInputKeys(); }
@@ -1187,13 +1261,19 @@ static bool ov_begin(int w, int h, bool vk) {
     if (g_rev.active && act[NAV_CONFIRM]) { g_rev.active = false; g_row.confirm = false; }   // "Keep these display settings?": confirm keeps
     // Back, or + (the Play button) = return to the game; a held Esc closes once, never by key repeat
     bool close = act[NAV_BACK] || act[NAV_PLAY] || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
-    if (close) { if (g_rev.active) revert_display(); else { Lock k; g_q.open = false; } }
+    if (close && g_hdr_panel >= 0 && !act[NAV_PLAY]) hdr_panel_close();   // Adjust HDR: back to GRAPHICS, on its row
+    else if (close) { if (g_rev.active) revert_display(); else { Lock k; g_q.open = false; } }
     // L / R: the tabs, as the Play screen's pages. In a plugin tab with pages (SwrUi.page) they go through its pages
     // first, as the Play screen's sidebar, and on to the next tab after its last page (the previous one before its first)
     int lr = act[NAV_PREV] ? -1 : act[NAV_NEXT] ? 1 : 0;
     if (lr && pg_paged(g_tab)) { PgState& s = g_pg[g_tab]; int n = s.sel + lr; if (n >= 0 && n < s.last_count) { g_pg_step = lr; lr = 0; } }
-    if (lr < 0 || ImGui::IsKeyPressed(ImGuiKey_PageUp)) { g_tab = (g_tab + ntabs() - 1) % ntabs(); g_tab_changed = true; }
-    if (lr > 0 || ImGui::IsKeyPressed(ImGuiKey_PageDown)) { g_tab = (g_tab + 1) % ntabs(); g_tab_changed = true; }
+    if (g_hdr_panel >= 0) {   // Adjust HDR's side panel: L / R (PgUp / PgDn) go through its groups instead
+        if (lr < 0 || ImGui::IsKeyPressed(ImGuiKey_PageUp)) hdr_panel_step(-1);
+        if (lr > 0 || ImGui::IsKeyPressed(ImGuiKey_PageDown)) hdr_panel_step(1);
+    } else {
+        if (lr < 0 || ImGui::IsKeyPressed(ImGuiKey_PageUp)) { g_tab = (g_tab + ntabs() - 1) % ntabs(); g_tab_changed = true; }
+        if (lr > 0 || ImGui::IsKeyPressed(ImGuiKey_PageDown)) { g_tab = (g_tab + 1) % ntabs(); g_tab_changed = true; }
+    }
     menu_open_apply();   // a plugin's menu_open: its tab (and page)
     if (pg_paged(g_tab) && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Tab, false)) g_pg_step = io.KeyShift ? -1 : 1;   // keyboard: Tab / Shift+Tab
     draw_menu((float)w, (float)h, ImGui::GetTime());

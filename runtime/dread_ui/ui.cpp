@@ -720,6 +720,7 @@ bool row_slider(const char* id, const char* label, float* v, float lo, float hi,
 bool row_button(const char* id, const char* label, const char* value, bool primary) {
     ImRect r; bool f, c; row_begin(id, label, nullptr, r, f, c, 0, false);
     ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (value && !*value) return c || (f && g_row.confirm);   // "": the row alone, no value shown
     const char* t = T(value ? value : "SELECT"); ImVec2 ts = ImGui::CalcTextSize(t);
     ImVec2 a(r.Max.x - S(16) - ts.x - S(28), r.Min.y + S(9)), b(r.Max.x - S(16), r.Max.y - S(9));
     chamfer_rect(dl, a, b, S(5), primary ? IM_COL32(226, 30, 44, f ? 255 : 200) : IM_COL32(20, 36, 58, 255), f ? C_CYAN : C_LINE, 1);

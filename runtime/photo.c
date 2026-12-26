@@ -9,6 +9,10 @@
      A: screenshot (PNG at the render resolution, <data>/screenshots/)   Y: HUD on/off   X: camera back to the start
      B, the photo key or button again: leave (the camera, the HUD and the game's time come back)
    The keyboard drives the same buttons through keyboard_map; Esc leaves.
+   Held for Adjust HDR (photo_hold, the in-game menu's HDR panel): the same hold of the game's time, but the camera stays
+   where the game has it (no stick moves it: the menu has the controls), the HUD shows (its brightness is one of the
+   settings) and there is no controls bar; closing the panel or the menu lets the game go on. In a game menu or on a
+   loading screen, where photo mode can't start, the panel opens without the hold.
 
    HUD: the game draws its HUD (and its menus) with the programs in romfs system/shd/shader_hud_nx.bshdat, the minimap
    with pp_minimap_nx and mp_vcminimaproom. A draw whose fragment program is one of them is skipped (gpu_gl.c
@@ -31,6 +35,9 @@ int g_opt_hud=1;               /* [Graphics] hud: 0 = no HUD while playing (menu
 volatile int g_hud_hide;       /* the renderers: skip HUD draws now */
 volatile int g_photo_on;       /* photo mode is on */
 static volatile int g_photo_req;   /* asked from another thread (key, menu): photo_tick acts on it */
+static volatile int g_hold_req;    /* photo_hold: 1 hold the game for Adjust HDR, 2 let it go */
+static volatile int g_hold;        /* photo mode is on for Adjust HDR (photo_hold): no camera, HUD shown */
+static int g_hold_fz;              /* the game was frozen (#129) when Adjust HDR held it: frozen again when the hold ends */
 static int g_photo_hud;        /* the HUD shown in photo mode (Y) */
 static float g_saved_scale=1.0f;
 volatile f32 g_photo_cam[6];   /* the photo controls this frame for cheats.c freecam_tick: lx ly rx ry fly reset */
@@ -209,10 +216,11 @@ static void set_scale(float s){ u64 o=game_obj(); if(o){ u32 v; memcpy(&v,&s,4);
 static float get_scale(void){ u64 o=game_obj(); float s=1.0f; if(o){ u32 v=*(volatile u32*)GP(o+1700); memcpy(&s,&v,4); } return s; }
 
 void photo_toggle(const char* by){ g_photo_req=1; LOG("photo mode: %s asked (%s)\n",g_photo_on? "leave" : "start",by? by : "?"); }
-int photo_active(void){ return g_photo_on; }
+int photo_active(void){ return g_photo_on && !g_hold; }   /* photo mode as the player started it (not Adjust HDR's hold) */
+void photo_hold(int on){ g_hold_req= on? 1 : 2; if(on) LOG("photo mode: Adjust HDR asked for the hold\n"); }   /* its end is logged where it ends (photo_tick) */
 const char* photo_flash(void){ return g_flash_until && plat_ns()<g_flash_until? g_flash : NULL; }
 int photo_hud_shown(void){ return g_photo_hud; }
-int photo_bar(void){ return g_photo_on && plat_ns()-g_bar_t<4000000000ull; }
+int photo_bar(void){ return g_photo_on && !g_hold && plat_ns()-g_bar_t<4000000000ull; }
 
 /* each picture the game shows (main.c vi_show_buffer, the game's thread): the game writes its time scale back every
    frame, so above 60 FPS photo_tick's 60 Hz write alone left most frames at normal speed. A leave() in between: its
@@ -230,10 +238,12 @@ void photo_frame(void){
   if(!g_photo_on) set_scale(g_saved_scale>0.0f? g_saved_scale : 1.0f); }
 
 static void leave(void){
-  g_photo_on=0; if(g_pscale_p) *g_pscale_p=0; set_scale(g_saved_scale>0.0f? g_saved_scale : 1.0f); g_photo_hud=0;
+  int fz=g_hold && g_hold_fz; g_hold_fz=0;
+  g_photo_on=0; g_hold=0; if(g_pscale_p) *g_pscale_p=0; set_scale(g_saved_scale>0.0f? g_saved_scale : 1.0f); g_photo_hud=0;
   shot_restore(); g_fov=0; g_fov_dir=0; if(g_fov_p) *g_fov_p=0;
   for(int i=0;i<6;i++) g_photo_cam[i]=0;
-  LOG("photo mode: off (time scale %.3f again)\n",g_saved_scale); }
+  LOG("photo mode: off (time scale %.3f again)\n",g_saved_scale);
+  if(fz){ extern volatile int g_freeze_req; extern void swr_freeze_toggle(const char*); if(!g_freeze_req) swr_freeze_toggle("Adjust HDR closed: frozen again"); } }
 
 /* the backends, every input poll: b = the buttons (pad bits, keyboard included), the sticks. 1 = photo mode has them (the
    game gets none) */
@@ -248,6 +258,7 @@ int photo_input(u64 b, int lx, int ly, int rx, int ry){
   else if(!strcmp(pb,"l3_r3")) hit= (b&0x30)==0x30 && (pr&0x30);
   if(hit && (g_opt_photo_mode || g_photo_on)){ photo_toggle("controller"); if(g_photo_on) g_after=b; }
   if(!g_photo_on){ g_prev_b=b; return hit && g_opt_photo_mode; }
+  if(g_hold){ g_prev_b=b; return 1; }   /* Adjust HDR: the menu has the controls (it is open), the game gets none */
   if(pr&0xFFFF) g_bar_t=plat_ns();
   if((pr&2) && !hit){ photo_toggle("B"); g_after=b; }                     /* B leaves */
   if(pr&1) g_shot_req=1;                                     /* A: photo_tick takes the shot */
@@ -260,15 +271,24 @@ int photo_input(u64 b, int lx, int ly, int rx, int ry){
   g_prev_b=b; return 1; }
 
 /* the frontend loop, 60 times a second */
+static void start(int hold){
+  extern int swr_game_menu(void), swr_loading_screen(void); extern volatile int g_freeze_req;
+  if(!game_obj() || swr_game_menu() || swr_loading_screen()){ LOG("photo mode: not while the game shows a menu or a loading screen\n");
+    if(!hold){ snprintf(g_flash,sizeof g_flash,"Photo mode works while playing, not in a menu or a loading screen"); g_flash_until=plat_ns()+2500000000ull; }
+    return; }
+  g_hold_fz= hold && g_freeze_req;   /* Adjust HDR: the player's freeze comes back when the panel closes (leave) */
+  if(g_freeze_req){ extern void swr_freeze_toggle(const char*); swr_freeze_toggle("photo mode"); }
+  float s=get_scale(); g_saved_scale= (s>0.0f && s<=4.0f)? s : 1.0f; g_photo_hud=hold; g_photo_cam[5]=1.f; g_bar_t=plat_ns(); g_fov=0; fov_syms();
+  g_hold=hold; g_photo_on=1;
+  if(g_pscale_p){ float h=1e-4f; u32 v; memcpy(&v,&h,4); *g_pscale_p=v; }
+  LOG("photo mode: on%s (the game's time scale was %.3f, FOV %.1f)\n",hold? " for Adjust HDR" : "",s,g_hfov_p? *g_hfov_p : 0.0f); }
 void photo_tick(void){
   if(g_photo_req){ g_photo_req=0;
     if(g_photo_on) leave();
-    else { extern int swr_game_menu(void), swr_loading_screen(void); extern volatile int g_freeze_req;
-      if(!game_obj() || swr_game_menu() || swr_loading_screen()){ LOG("photo mode: not while the game shows a menu or a loading screen\n"); snprintf(g_flash,sizeof g_flash,"Photo mode works while playing, not in a menu or a loading screen"); g_flash_until=plat_ns()+2500000000ull; }
-      else { if(g_freeze_req){ extern void swr_freeze_toggle(const char*); swr_freeze_toggle("photo mode"); }
-        float s=get_scale(); g_saved_scale= (s>0.0f && s<=4.0f)? s : 1.0f; g_photo_hud=0; g_photo_cam[5]=1.f; g_bar_t=plat_ns(); g_fov=0; fov_syms(); g_photo_on=1;
-        if(g_pscale_p){ float h=1e-4f; u32 v; memcpy(&v,&h,4); *g_pscale_p=v; }
-        LOG("photo mode: on (the game's time scale was %.3f, FOV %.1f)\n",s,g_hfov_p? *g_hfov_p : 0.0f); } } }
+    else start(0); }
+  if(g_hold_req){ int r=__atomic_exchange_n(&g_hold_req,0,__ATOMIC_ACQ_REL);   /* taken and cleared at once: photo_hold (the GPU thread) may ask again meanwhile */
+    if(r==1 && !g_photo_on) start(1);
+    else if(r==2 && g_hold){ LOG("photo mode: Adjust HDR ended the hold\n"); leave(); } }
   if(g_photo_on){ set_scale(1e-4f);   /* kept: hit pauses and slow motion write it too */
     if(g_fov_p){ int d=g_fov_dir;
       if(d){ if(g_fov<=0) g_fov= (*g_hfov_p>1.0f && *g_hfov_p<179.0f)? *g_hfov_p : 60.0f;   /* from the game's own */
